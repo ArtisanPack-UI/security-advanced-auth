@@ -48,6 +48,8 @@ Route::middleware( $ssoMiddleware )
         Route::get( '/{slug}/login', [SsoController::class, 'login'] )->name( 'login' );
         // Both GET and POST — OIDC implicit / auth-code flows use GET, SAML ACS uses POST.
         Route::match( ['GET', 'POST'], '/{slug}/callback', [SsoController::class, 'callback'] )->name( 'callback' );
+        // The address that the SAML metadata and sign-in requests name.
+        Route::post( '/{slug}/acs', [SsoController::class, 'callback'] )->name( 'acs' );
         Route::post( '/{slug}/logout', [SsoController::class, 'logout'] )->name( 'logout' );
         Route::get( '/{slug}/logout/callback', [SsoController::class, 'logoutCallback'] )->name( 'logout.callback' );
         Route::get( '/{slug}/metadata', [SsoController::class, 'metadata'] )->name( 'metadata' );

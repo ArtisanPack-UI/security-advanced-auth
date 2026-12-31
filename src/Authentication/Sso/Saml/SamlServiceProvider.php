@@ -19,28 +19,24 @@ use ArtisanPackUI\SecurityAdvancedAuth\Authentication\Contracts\SsoProviderInter
 use ArtisanPackUI\SecurityAdvancedAuth\Authentication\Sso\SsoUser;
 use ArtisanPackUI\SecurityAdvancedAuth\Models\SsoConfiguration;
 use DOMDocument;
-use DOMElement;
 use DOMXPath;
 use Exception;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
+use OneLogin\Saml2\Constants;
+use OneLogin\Saml2\Response;
+use OneLogin\Saml2\Settings;
+use OneLogin\Saml2\Utils;
 use RuntimeException;
+use Throwable;
 
 /**
  * SAML 2.0 Service Provider implementation.
  *
- * IMPORTANT SECURITY NOTE: This implementation validates SAML response structure,
- * time conditions, and audience restrictions, but does NOT verify cryptographic
- * signatures on SAML assertions. For production deployments handling sensitive
- * authentication, you should:
- *
- * 1. Use a dedicated SAML library (e.g., onelogin/php-saml, simplesamlphp/simplesamlphp)
- *    that provides full XML signature verification.
- * 2. Ensure `want_assertions_signed` and `want_messages_signed` are enforced.
- * 3. Properly validate the IdP certificate chain.
- *
- * This implementation is suitable for development and testing environments,
- * or when used behind a reverse proxy that handles SAML signature verification.
+ * Responses are verified by `onelogin/php-saml`, which has to be installed in
+ * the application. Without it, or without the certificate of the identity
+ * provider, every response is refused.
  */
 class SamlServiceProvider implements SsoProviderInterface
 {
@@ -103,22 +99,19 @@ class SamlServiceProvider implements SsoProviderInterface
 
     /**
      * Handle the SAML callback (ACS).
+     *
+     * Only the body of a POST request is read, which is how identity providers
+     * send a response.
      */
     public function handleCallback( Request $request ): SsoUser
     {
-        $samlResponse = $request->input( 'SAMLResponse' );
+        $samlResponse = $request->isMethod( 'POST' ) ? $request->request->get( 'SAMLResponse' ) : null;
 
-        if ( empty( $samlResponse ) ) {
+        if ( ! is_string( $samlResponse ) || '' === $samlResponse ) {
             throw new RuntimeException( 'No SAML response received' );
         }
 
-        $xml = base64_decode( $samlResponse );
-
-        // Parse and validate the response
-        $response = $this->parseResponse( $xml );
-
-        // Extract user data
-        return $this->extractUserFromResponse( $response );
+        return $this->extractUserFromResponse( $this->verifyResponse( $samlResponse, $request ) );
     }
 
     /**
@@ -218,8 +211,12 @@ XML;
             $errors['idp_sso_url'] = 'IdP SSO URL is required';
         }
 
-        if ( empty( $this->idpSettings['x509cert'] ) ) {
+        if ( empty( $this->idpSettings['x509certs'] ) ) {
             $errors['idp_certificate'] = 'IdP Certificate is required';
+        }
+
+        if ( ! class_exists( Response::class ) ) {
+            $errors['library'] = 'onelogin/php-saml is required to verify SAML responses';
         }
 
         return $errors;
@@ -267,11 +264,14 @@ XML;
         $settings = $this->configuration->settings ?? [];
 
         // IdP settings
+        $certificates      = $settings['idp_certificate'] ?? $this->configuration->certificate ?? '';
         $this->idpSettings = [
             'entityId' => $settings['idp_entity_id'] ?? '',
             'ssoUrl'   => $settings['idp_sso_url'] ?? '',
             'sloUrl'   => $settings['idp_slo_url'] ?? null,
-            'x509cert' => $settings['idp_certificate'] ?? $this->configuration->certificate ?? '',
+            // More than one certificate can be given as an array, for the time in
+            // which the identity provider changes to a new one.
+            'x509certs' => array_values( array_filter( (array) $certificates ) ),
         ];
 
         // SP settings from global config
@@ -317,6 +317,8 @@ XML;
     {
         $id           = '_' . Str::uuid()->toString();
         $issueInstant = gmdate( 'Y-m-d\TH:i:s\Z' );
+
+        Cache::put( $this->cacheKey( 'request', $id ), true, now()->addHour() );
 
         $authnRequest = <<<XML
 <samlp:AuthnRequest
@@ -369,118 +371,138 @@ XML;
     }
 
     /**
-     * Parse the SAML response.
+     * Verify a SAML response and read the person from its signed part.
+     *
+     * @return array{name_id: string, session_index: ?string, attributes: array<string, mixed>}
+     */
+    protected function verifyResponse( string $samlResponse, Request $request ): array
+    {
+        if ( ! class_exists( Response::class ) ) {
+            throw new RuntimeException( 'SAML responses cannot be verified. Install onelogin/php-saml to use SAML sign-in.' );
+        }
+
+        if ( empty( $this->idpSettings['x509certs'] ) ) {
+            throw new RuntimeException( 'SAML responses cannot be verified. The certificate of the identity provider is missing.' );
+        }
+
+        $hadRequestUri = array_key_exists( 'REQUEST_URI', $_SERVER );
+        $requestUri    = $_SERVER['REQUEST_URI'] ?? null;
+
+        try {
+            // The library reads the address of this request from globals, which
+            // are not reliable behind a proxy or under a long-running server.
+            $_SERVER['REQUEST_URI'] = $request->getBaseUrl() . $request->getPathInfo();
+            Utils::setBaseURL( $request->getSchemeAndHttpHost() );
+
+            $response = new Response( new Settings( $this->buildLibrarySettings() ), $samlResponse );
+
+            if ( ! $response->isValid() ) {
+                throw new RuntimeException( (string) $response->getError( false ) );
+            }
+
+            if ( ! in_array( $this->spSettings['entityId'], $response->getAudiences(), true ) ) {
+                throw new RuntimeException( 'The response names no audience' );
+            }
+
+            $this->ensureRequestIsKnown( $response );
+            $this->ensureResponseIsNew( $response );
+
+            return [
+                'name_id'       => $response->getNameId(),
+                'session_index' => $response->getSessionIndex(),
+                'attributes'    => array_map(
+                    fn ( array $values ) => 1 === count( $values ) ? $values[0] : $values,
+                    $response->getAttributes(),
+                ),
+            ];
+        } catch ( Throwable $e ) {
+            throw new RuntimeException( 'SAML response refused: ' . $e->getMessage(), 0, $e );
+        } finally {
+            Utils::setBaseURL( '' );
+
+            if ( $hadRequestUri ) {
+                $_SERVER['REQUEST_URI'] = $requestUri;
+            } else {
+                unset( $_SERVER['REQUEST_URI'] );
+            }
+        }
+    }
+
+    /**
+     * Build the settings for the SAML library.
      *
      * @return array<string, mixed>
      */
-    protected function parseResponse( string $xml ): array
+    protected function buildLibrarySettings(): array
     {
-        $dom = $this->loadXmlSecurely( $xml );
-
-        $xpath = new DOMXPath( $dom );
-        $xpath->registerNamespace( 'saml', 'urn:oasis:names:tc:SAML:2.0:assertion' );
-        $xpath->registerNamespace( 'samlp', 'urn:oasis:names:tc:SAML:2.0:protocol' );
-
-        // Check status
-        $statusCode = $xpath->query( '//samlp:StatusCode/@Value' )->item( 0 )?->nodeValue;
-        if ( 'urn:oasis:names:tc:SAML:2.0:status:Success' !== $statusCode ) {
-            throw new RuntimeException( 'SAML authentication failed: ' . $statusCode );
-        }
-
-        // Validate time conditions
-        $this->validateConditions( $xpath );
-
-        // Validate audience restriction if configured
-        $this->validateAudience( $xpath );
-
-        // Extract assertion data
-        $nameId       = $xpath->query( '//saml:NameID' )->item( 0 )?->nodeValue;
-        $sessionIndex = $xpath->query( '//saml:AuthnStatement/@SessionIndex' )->item( 0 )?->nodeValue;
-
-        // Extract attributes
-        $attributes     = [];
-        $attributeNodes = $xpath->query( '//saml:Attribute' );
-
-        foreach ( $attributeNodes as $node ) {
-            $name            = $node->getAttribute( 'Name' );
-            $values          = $xpath->query( 'saml:AttributeValue', $node );
-            $attributeValues = [];
-
-            foreach ( $values as $value ) {
-                $attributeValues[] = $value->nodeValue;
-            }
-
-            $attributes[ $name ] = 1 === count( $attributeValues ) ? $attributeValues[0] : $attributeValues;
-        }
-
         return [
-            'name_id'       => $nameId,
-            'session_index' => $sessionIndex,
-            'attributes'    => $attributes,
+            'strict' => true,
+            'debug'  => false,
+            'sp'     => [
+                'entityId'                 => $this->spSettings['entityId'],
+                'assertionConsumerService' => ['url' => $this->spSettings['assertionConsumerServiceUrl']],
+                'NameIDFormat'             => $this->spSettings['nameIdFormat'],
+                'x509cert'                 => $this->spSettings['x509cert'],
+                'privateKey'               => $this->spSettings['privateKey'],
+            ],
+            'idp' => [
+                'entityId'            => $this->idpSettings['entityId'],
+                'singleSignOnService' => ['url' => $this->idpSettings['ssoUrl']],
+                'x509certMulti'       => ['signing' => $this->idpSettings['x509certs']],
+            ],
         ];
     }
 
     /**
-     * Validate SAML assertion time conditions.
+     * Refuse an answer to a request that this application did not send.
      *
-     * @throws RuntimeException if conditions are invalid
+     * A sign-in that starts at the identity provider names no request and is
+     * let through.
      */
-    protected function validateConditions( DOMXPath $xpath ): void
+    protected function ensureRequestIsKnown( Response $response ): void
     {
-        $conditions = $xpath->query( '//saml:Conditions' )->item( 0 );
+        $document   = $response->getXMLDocument();
+        $xpath      = new DOMXPath( $document );
+        $requestIds = [$document->documentElement->getAttribute( 'InResponseTo' )];
 
-        if ( ! $conditions instanceof DOMElement ) {
-            return; // No conditions to validate
+        $xpath->registerNamespace( 'saml', 'urn:oasis:names:tc:SAML:2.0:assertion' );
+
+        foreach ( $xpath->query( '//saml:SubjectConfirmationData/@InResponseTo' ) as $attribute ) {
+            $requestIds[] = $attribute->nodeValue;
         }
 
-        $now                = time();
-        $clockSkewAllowance = 300; // 5 minutes tolerance for clock skew
-
-        // Validate NotBefore
-        $notBefore = $conditions->getAttribute( 'NotBefore' );
-        if ( $notBefore ) {
-            $notBeforeTime = strtotime( $notBefore );
-            if ( false !== $notBeforeTime && ( $now + $clockSkewAllowance ) < $notBeforeTime ) {
-                throw new RuntimeException( 'SAML assertion is not yet valid' );
-            }
-        }
-
-        // Validate NotOnOrAfter
-        $notOnOrAfter = $conditions->getAttribute( 'NotOnOrAfter' );
-        if ( $notOnOrAfter ) {
-            $notOnOrAfterTime = strtotime( $notOnOrAfter );
-            if ( false !== $notOnOrAfterTime && ( $now - $clockSkewAllowance ) >= $notOnOrAfterTime ) {
-                throw new RuntimeException( 'SAML assertion has expired' );
+        foreach ( array_unique( array_filter( $requestIds ) ) as $requestId ) {
+            if ( ! Cache::pull( $this->cacheKey( 'request', $requestId ) ) ) {
+                throw new RuntimeException( 'The response answers a request that is unknown, too old or already answered' );
             }
         }
     }
 
     /**
-     * Validate SAML audience restriction.
-     *
-     * @throws RuntimeException if audience is invalid
+     * Refuse an assertion that was used before.
      */
-    protected function validateAudience( DOMXPath $xpath ): void
+    protected function ensureResponseIsNew( Response $response ): void
     {
-        $audiences = $xpath->query( '//saml:AudienceRestriction/saml:Audience' );
+        $assertionId = $response->getAssertionId();
+        $validUntil  = $response->getAssertionNotOnOrAfter();
 
-        if ( 0 === $audiences->length ) {
-            return; // No audience restriction to validate
+        if ( empty( $assertionId ) || empty( $validUntil ) ) {
+            throw new RuntimeException( 'The assertion has no ID or no end date' );
         }
 
-        $expectedAudience = $this->spSettings['entityId'];
-        $audienceValid    = false;
+        $seconds = max( 1, (int) $validUntil - time() ) + Constants::ALLOWED_CLOCK_DRIFT + 60;
 
-        foreach ( $audiences as $audience ) {
-            if ( $audience->nodeValue === $expectedAudience ) {
-                $audienceValid = true;
-                break;
-            }
+        if ( ! Cache::add( $this->cacheKey( 'assertion', $assertionId ), true, $seconds ) ) {
+            throw new RuntimeException( 'The assertion was used before' );
         }
+    }
 
-        if ( ! $audienceValid ) {
-            throw new RuntimeException( 'SAML assertion audience does not match SP entity ID' );
-        }
+    /**
+     * Build the cache key for the ID of a request or an assertion.
+     */
+    protected function cacheKey( string $kind, string $id ): string
+    {
+        return "security_sso_saml_{$kind}_" . hash( 'sha256', $this->configuration->slug . '|' . $id );
     }
 
     /**

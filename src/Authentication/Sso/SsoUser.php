@@ -24,6 +24,7 @@ class SsoUser implements Arrayable, JsonSerializable
      * Create a new SSO user instance.
      *
      * @param  array<string, mixed>  $attributes
+     * @param  bool  $emailVerified  Whether the email address may be used to find an existing user.
      */
     public function __construct(
         protected string $id,
@@ -35,6 +36,7 @@ class SsoUser implements Arrayable, JsonSerializable
         protected ?string $lastName = null,
         protected ?string $sessionIndex = null,
         protected array $attributes = [],
+        protected bool $emailVerified = true,
     ) {
     }
 
@@ -126,6 +128,16 @@ class SsoUser implements Arrayable, JsonSerializable
     public function hasEmail(): bool
     {
         return null !== $this->email && '' !== $this->email;
+    }
+
+    /**
+     * Whether the identity provider vouches for the email address.
+     *
+     * @since 1.0.2
+     */
+    public function hasVerifiedEmail(): bool
+    {
+        return $this->hasEmail() && $this->emailVerified;
     }
 
     /**

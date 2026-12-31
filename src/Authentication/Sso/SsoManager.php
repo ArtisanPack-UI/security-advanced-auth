@@ -167,6 +167,11 @@ class SsoManager
             $user = $userModel::where( 'email', $ssoUser->getEmail() )->first();
         }
 
+        // An address that nobody checked may belong to someone else.
+        if ( null !== $user && ! $ssoUser->hasVerifiedEmail() ) {
+            throw new RuntimeException( "A user with this email address exists, but the identity provider '{$ssoUser->getIdpId()}' does not say that the address is verified. See \"Verifying OpenID Connect sign-ins\" in the SSO documentation." );
+        }
+
         // JIT provisioning if user not found
         if ( null === $user && config( 'artisanpack.security-advanced-auth.sso.jit_provisioning', true ) ) {
             $user = $this->createUserFromSso( $ssoUser );
@@ -297,7 +302,7 @@ class SsoManager
         $userData = [
             'email'             => $ssoUser->getEmail(),
             'name'              => $ssoUser->getName() ?? $ssoUser->getEmail(),
-            'email_verified_at' => now(), // SSO users are pre-verified
+            'email_verified_at' => $ssoUser->hasVerifiedEmail() ? now() : null,
         ];
 
         $user = $userModel::create( $userData );

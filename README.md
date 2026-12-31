@@ -74,7 +74,7 @@ SsoConfiguration::create([
     'slug'       => 'corp-saml',
     'name'       => 'Corporate SAML',
     'type'       => 'saml',
-    'config'     => [/* IdP-specific config */],
+    'settings'   => [/* IdP-specific settings */],
     'is_enabled' => true,
 ]);
 ```
@@ -102,7 +102,7 @@ The Livewire `WebAuthnCredentialsManager` component handles the UI side. The hos
 - Laravel 10 / 11 / 12 / 13
 - `livewire/livewire: ^3.6 | ^4.0` (for the 5 Livewire components)
 - A working `users` table (run Laravel's default migrations first)
-- Per-provider deps (e.g. SAML toolkit if you use SAML SSO — leave to the consumer to install)
+- `onelogin/php-saml: ^4.7` (only for SAML; needs PHP 8.3+). Without it, SAML responses are refused
 
 ## Sibling packages
 
