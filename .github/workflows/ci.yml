@@ -117,6 +117,13 @@ jobs:
       - name: Pin Livewire version
         run: composer require "livewire/livewire:^${{ matrix.livewire }}" --no-update --no-interaction
 
+      - name: Add the SAML library
+        # Optional for the package, and its PHP 8.2 release depends on a version
+        # of xmlseclibs that Composer blocks. Without it the tests check that
+        # every SAML response is refused.
+        if: matrix.php != '8.2'
+        run: composer require --dev "onelogin/php-saml:^4.7" --no-update --no-interaction
+
       - name: Install dependencies
         run: composer update --no-interaction --prefer-dist
 

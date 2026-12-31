@@ -32,14 +32,14 @@ interface SsoProviderInterface
 
 ## Configurable IdP
 
-Each IdP is an `SsoConfiguration` row with `type`, `slug`, and a free-form `config` JSON. Your provider class reads the `config` to know IdP-specific details (endpoints, certificates, secrets).
+Each IdP is an `SsoConfiguration` row with `type`, `slug`, and a free-form `settings` JSON. Your provider class reads the `settings` to know IdP-specific details (endpoints, certificates, secrets).
 
 ```php
 SsoConfiguration::create([
     'slug'   => 'corp-kerberos',
     'name'   => 'Corporate Kerberos',
     'type'   => 'kerberos',
-    'config' => [
+    'settings' => [
         'realm'   => 'CORP.EXAMPLE.COM',
         'kdc'     => 'krb.corp.example.com',
         // ... whatever your provider needs
@@ -52,46 +52,13 @@ Login URL: `/auth/sso/corp-kerberos/login` automatically routes through your `Ke
 
 ## Bring-your-own SAML library
 
-The shipped `SamlServiceProvider` is intentionally light. To use `onelogin/php-saml` (or any other SAML library):
+The shipped `SamlServiceProvider` verifies responses with `onelogin/php-saml`; see [Verifying SAML responses](../usage/sso.md#verifying-saml-responses). To use another library, implement `SsoProviderInterface` and register your class as the `saml` type:
 
 ```php
-namespace App\Auth\Sso;
-
-use ArtisanPackUI\SecurityAdvancedAuth\Authentication\Contracts\SsoProviderInterface;
-use ArtisanPackUI\SecurityAdvancedAuth\Authentication\Sso\SsoUser;
-use ArtisanPackUI\SecurityAdvancedAuth\Models\SsoConfiguration;
-use Illuminate\Http\Request;
-use OneLogin\Saml2\Auth as Saml2Auth;
-
-class OneLoginSamlProvider implements SsoProviderInterface
-{
-    public function getName(): string { return 'saml'; }
-
-    public function handleCallback( SsoConfiguration $config, Request $request ): SsoUser
-    {
-        $auth = new Saml2Auth( $config->config );
-        $auth->processResponse();
-
-        if ( ! $auth->isAuthenticated() ) {
-            throw new \RuntimeException( 'SAML authentication failed: ' . implode( ', ', $auth->getErrors() ) );
-        }
-
-        return new SsoUser(
-            id: $auth->getNameId(),
-            email: $auth->getAttribute('email')[0] ?? null,
-            attributes: $auth->getAttributes(),
-        );
-    }
-
-    // ... other interface methods
-}
+$manager->extend( 'saml', \App\Auth\Sso\MySamlProvider::class );
 ```
 
-Register it as the new `saml` type (replaces the shipped one for that slug):
-
-```php
-$manager->extend( 'saml', OneLoginSamlProvider::class );
-```
+Your provider then decides who is signed in. Refuse every response without a valid signature from the certificate that you stored, and check the audience, the dates and that the response wasn't used before.
 
 ## Multiple IdPs of the same type
 

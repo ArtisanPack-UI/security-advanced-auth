@@ -20,7 +20,7 @@ title: Requirements
 
 - **`livewire/livewire: ^3.6 | ^4.0`** — only required for the 5 Livewire components. The manager classes (`WebAuthnManager`, `SsoManager`, `SocialAuthManager`, `BiometricManager`, `DeviceFingerprintService`, `SuspiciousActivityService`) work without Livewire.
 - **`web-auth/webauthn-lib`** or similar — `WebAuthnManager` is provider-agnostic; bring whichever WebAuthn library fits your stack and wire it in.
-- **SAML / OIDC toolkit per IdP** — `SsoManager` is configuration-driven; install the underlying SAML or OIDC library that matches your IdP.
+- **`onelogin/php-saml: ^4.7`** — required to sign in with SAML, and needs PHP 8.3+. Without it, SAML responses are refused.
 - **`socialiteproviders/*` packages** — `SocialAuthManager`'s provider list can lean on Socialite providers for the OAuth dance.
 
 The package is intentionally light on hard deps so consumers pick the underlying libraries that fit their environment.

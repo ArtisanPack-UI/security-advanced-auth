@@ -26,11 +26,12 @@ Default middleware: `['web']`. Override:
 |---|---|---|
 | GET | `/auth/sso/{slug}/login` | `security-advanced-auth.sso.login` |
 | GET / POST | `/auth/sso/{slug}/callback` | `security-advanced-auth.sso.callback` |
+| POST | `/auth/sso/{slug}/acs` | `security-advanced-auth.sso.acs` |
 | POST | `/auth/sso/{slug}/logout` | `security-advanced-auth.sso.logout` |
 | GET | `/auth/sso/{slug}/logout/callback` | `security-advanced-auth.sso.logout.callback` |
 | GET | `/auth/sso/{slug}/metadata` | `security-advanced-auth.sso.metadata` |
 
-GET + POST on `callback` covers OIDC (GET, auth code flow) and SAML (POST, ACS).
+GET + POST on `callback` covers OIDC (GET, auth code flow) and SAML (POST). `acs` does the same for SAML, and is the address in the metadata.
 
 > **CSRF note**: SAML ACS endpoints are POST-from-IdP — your CSRF middleware will reject them unless excluded. Add the path to `VerifyCsrfToken::$except` or use a route group that opts out of CSRF.
 

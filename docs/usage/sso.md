@@ -12,6 +12,7 @@ title: SSO
 |---|---|---|
 | GET | `/auth/sso/{slug}/login` | Begin login — redirect to IdP |
 | GET / POST | `/auth/sso/{slug}/callback` | Receive IdP response (SAML ACS = POST, OIDC code = GET) |
+| POST | `/auth/sso/{slug}/acs` | The same as callback, for SAML. This is the address in the metadata |
 | POST | `/auth/sso/{slug}/logout` | Begin SLO (Single Logout) |
 | GET | `/auth/sso/{slug}/logout/callback` | Receive IdP's SLO callback |
 | GET | `/auth/sso/{slug}/metadata` | SAML SP metadata (XML) |
@@ -26,8 +27,8 @@ SsoConfiguration::create([
     'slug'       => 'corp-okta',
     'name'       => 'Corporate Okta',
     'type'       => 'oidc',
-    'config'     => [
-        'discovery_url' => 'https://corp.okta.com/.well-known/openid-configuration',
+    'settings'   => [
+        'issuer_url'    => 'https://corp.okta.com',
         'client_id'     => env('OKTA_CLIENT_ID'),
         'client_secret' => env('OKTA_CLIENT_SECRET'),
         'scopes'        => ['openid', 'email', 'profile'],
@@ -41,7 +42,7 @@ SsoConfiguration::create([
     'slug'   => 'corp-saml',
     'name'   => 'Corporate SAML',
     'type'   => 'saml',
-    'config' => [
+    'settings' => [
         'idp_entity_id'   => 'https://saml.corp.example.com',
         'idp_sso_url'     => 'https://saml.corp.example.com/sso',
         'idp_certificate' => '-----BEGIN CERTIFICATE-----...',
@@ -54,9 +55,11 @@ SsoConfiguration::create([
     'slug'   => 'corp-ldap',
     'name'   => 'Corporate LDAP',
     'type'   => 'ldap',
-    'config' => [
-        'host' => 'ldap.corp.example.com',
-        'port' => 636,
+    'settings' => [
+        'hosts'   => ['ldap.corp.example.com'],
+        'port'    => 636,
+        'use_ssl' => true,
+        'use_tls' => false,
         'base_dn' => 'dc=corp,dc=example,dc=com',
     ],
     'is_enabled' => true,
@@ -99,12 +102,25 @@ The shipped flow:
 
 Not all SAML IdPs support SLO. For those that don't, calling local logout is sufficient.
 
-## Required SSO libraries
+## Verifying SAML responses
 
-The shipped `SsoManager` is configuration-driven. The actual SAML / OIDC / LDAP protocol handling needs a library — install whichever fits your stack:
+SAML responses are verified with `onelogin/php-saml`. Install it in your application:
 
-- SAML: `simplesamlphp/saml2` or `onelogin/php-saml`
-- OIDC: `web-token/jwt-framework` or the OIDC client of your choice
-- LDAP: `directorytree/ldaprecord-laravel`
+```bash
+composer require onelogin/php-saml:^4.7
+```
 
-Bind your library's client to the corresponding `SsoProviderInterface` slot — see [Custom SSO providers](../advanced/custom-sso-providers.md).
+Without it, or without `idp_certificate`, every response is refused. A response is accepted only when:
+
+- it, or its assertion, is signed with the stored certificate
+- its issuer is `idp_entity_id`
+- its audience is `artisanpack.security-advanced-auth.sso.saml.entity_id`, by default `APP_URL`
+- it was sent to the address that received it, and is within its dates
+- it answers a request from the last hour, or names no request (sign-in that starts at the identity provider)
+- its assertion wasn't used before
+
+Requests and used assertions are remembered in the cache, so servers behind a load balancer need a shared one. While the identity provider changes its certificate, `idp_certificate` can be an array with both.
+
+## Other libraries
+
+To use another library, register your own provider. See [Custom SSO providers](../advanced/custom-sso-providers.md).

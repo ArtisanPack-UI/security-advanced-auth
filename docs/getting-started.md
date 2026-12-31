@@ -60,8 +60,8 @@ SsoConfiguration::create([
     'slug'       => 'corp-okta',
     'name'       => 'Corporate Okta',
     'type'       => 'oidc',
-    'config'     => [
-        'discovery_url' => 'https://corp.okta.com/.well-known/openid-configuration',
+    'settings'   => [
+        'issuer_url'    => 'https://corp.okta.com',
         'client_id'     => env('OKTA_CLIENT_ID'),
         'client_secret' => env('OKTA_CLIENT_SECRET'),
     ],

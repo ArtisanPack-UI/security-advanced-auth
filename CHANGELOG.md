@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-31
+
+### Security
+
+- **SAML responses are verified.** Until now their signature was not checked and the certificate of the identity provider was not used, so anyone could sign in as any user of an application with an enabled SAML provider. Responses are now verified with `onelogin/php-saml`: signature, issuer, audience, dates, recipient, and that each response is used once. If a response can't be verified, it is refused.
+
+### Upgrade notes
+
+Only applications that sign in with SAML through this package have to do something:
+
+- **Update now.** If you can't, set `is_enabled` to `false` on your SAML configurations.
+- **Install the library:** `composer require onelogin/php-saml:^4.7`. It needs PHP 8.3. Without it, SAML sign-in stops. On PHP 8.2, Composer blocks the older release because of a security advisory in one of its dependencies.
+- **Check each configuration.** `idp_entity_id`, `idp_sso_url` and `idp_certificate` are required, and `artisanpack.security-advanced-auth.sso.saml.entity_id` (by default `APP_URL`) has to be the audience that the identity provider sends.
+- **Look at who signed in.** Rows in `sso_identities` that belong to a SAML configuration, and users that were made on the same day, may come from forged responses. Remove what you don't recognize, end those people's sessions, and check what the accounts did.
+- Identity providers have to send the response by POST. The cache has to be shared if you run more than one server.
+
+Applications that replaced the `saml` type with a provider of their own are not affected.
+
+### Added
+
+- `POST /auth/sso/{slug}/acs`, the address that the SAML metadata always named but that did not exist. If you exempted `auth/sso/*/callback` from CSRF checks, exempt `auth/sso/*/acs` too.
+- `idp_certificate` can be an array, for the time in which an identity provider changes its certificate.
+
+### Fixed
+
+- The SSO examples in the documentation used keys that don't exist.
+
 ## [1.0.1] - 2026-06-14
 
 ### Added

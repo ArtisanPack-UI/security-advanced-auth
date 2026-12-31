@@ -11,6 +11,7 @@ it( 'registers all social, sso, and webauthn routes when enabled', function (): 
         'security-advanced-auth.social.unlink',
         'security-advanced-auth.sso.login',
         'security-advanced-auth.sso.callback',
+        'security-advanced-auth.sso.acs',
         'security-advanced-auth.sso.logout',
         'security-advanced-auth.sso.logout.callback',
         'security-advanced-auth.sso.metadata',

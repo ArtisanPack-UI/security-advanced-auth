@@ -3,7 +3,7 @@
   "description": "Enterprise authentication for Laravel — WebAuthn/FIDO2 passwordless auth, SSO (SAML/OIDC/LDAP), social login, biometric auth, and device fingerprinting.",
   "type": "library",
   "license": "MIT",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "keywords": [
     "laravel",
     "security",
@@ -51,6 +51,9 @@
     "orchestra/testbench": "^10.2|^11.0",
     "pestphp/pest": "^3.8|^4.0",
     "pestphp/pest-plugin-laravel": "^3.2|^4.0"
+  },
+  "suggest": {
+    "onelogin/php-saml": "Required to sign in with SAML. Needs PHP 8.3 or later (^4.7)."
   },
   "scripts": {
     "lint": [

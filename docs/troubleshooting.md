@@ -8,9 +8,13 @@ title: Troubleshooting
 
 A 0.x bug — the 5 Livewire components didn't have shipped views. Fixed in v1.0. Update if you're on a pre-1.0 build.
 
-## `Class 'OneLogin\Saml2\Auth' not found` / similar for OIDC / LDAP
+## `SAML responses cannot be verified`
 
-The package ships interface-level for SSO. You need to install the underlying library (`onelogin/php-saml`, `web-token/jwt-framework`, `directorytree/ldaprecord-laravel`) and wire it into a custom SSO provider. See [Custom SSO providers](advanced/custom-sso-providers.md).
+Either `onelogin/php-saml` isn't installed (`composer require onelogin/php-saml:^4.7`, PHP 8.3+), or the configuration has no `idp_certificate`.
+
+## `SAML response refused: ...`
+
+The rest of the message names the check that failed. The usual ones are an audience that isn't your `sso.saml.entity_id`, a recipient that isn't the address in your metadata, and a clock that is wrong. See [Verifying SAML responses](usage/sso.md#verifying-saml-responses).
 
 ## WebAuthn registration silently fails
 
@@ -32,6 +36,7 @@ SAML POST-from-IdP is rejected by Laravel's CSRF middleware. Exempt the path:
 // app/Http/Middleware/VerifyCsrfToken.php
 protected $except = [
     'auth/sso/*/callback',
+    'auth/sso/*/acs',
 ];
 ```
 
