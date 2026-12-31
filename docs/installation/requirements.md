@@ -15,6 +15,7 @@ title: Requirements
 ## Composer dependencies (pulled in automatically)
 
 - `artisanpack-ui/core: ^1.0`
+- `firebase/php-jwt: ^7.0`, to verify OpenID Connect sign-ins
 
 ## Optional dependencies
 

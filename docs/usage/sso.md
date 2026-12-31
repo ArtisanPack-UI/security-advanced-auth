@@ -82,7 +82,8 @@ When a user signs in via SSO, the `SsoManager::findOrCreateUser()` method:
 
 1. Looks up an `SsoIdentity` matching the IdP's user identifier
 2. If found, returns the linked User
-3. If not found, creates a new User from the IdP attributes and writes the link
+3. If not found, looks for a User with the same email address and links it. With OpenID Connect, only when the address is verified
+4. If there is none, creates a new User from the IdP attributes and writes the link
 
 For "link existing account" flows where the user is already signed in, call `linkIdentity( $user, $ssoUser )` directly.
 
@@ -120,6 +121,29 @@ Without it, or without `idp_certificate`, every response is refused. A response 
 - its assertion wasn't used before
 
 Requests and used assertions are remembered in the cache, so servers behind a load balancer need a shared one. While the identity provider changes its certificate, `idp_certificate` can be an array with both.
+
+## Verifying OpenID Connect sign-ins
+
+The ID token is verified with the keys that the provider publishes at its `jwks_uri`. A sign-in is accepted only when:
+
+- the token is signed with one of those keys (`RS256`, `RS384`, `RS512`, `ES256`, `ES384` or `EdDSA`)
+- its issuer is `issuer_url`, and it was made for `client_id`
+- it is within its dates, with five minutes for clocks that differ
+- it has the nonce of this sign-in
+- the userinfo response, if there is one, has the same `sub`
+
+Tokens signed with the client secret (`HS256`) are refused.
+
+Someone who signs in for the first time gets an existing account only when the provider says that the email address is verified (`email_verified`). Some providers never say so. If yours doesn't, and people can't choose their own address there, trust its addresses:
+
+```php
+'settings' => [
+    // ...
+    'trust_email' => true,
+],
+```
+
+Without it, those people are refused. Anyone who was linked before signs in as usual.
 
 ## Other libraries
 

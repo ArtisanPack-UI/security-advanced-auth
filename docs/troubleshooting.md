@@ -42,7 +42,9 @@ protected $except = [
 
 ## OIDC callback returns 500 on first login
 
-Usually the first-time user creation fails because your User model has required fields that aren't supplied by the IdP. Options:
+If the error says that the provider does not say that the address is verified, see [Verifying OpenID Connect sign-ins](usage/sso.md#verifying-openid-connect-sign-ins).
+
+Otherwise, usually the first-time user creation fails because your User model has required fields that aren't supplied by the IdP. Options:
 
 1. Add defaults to the User model's `$attributes` array
 2. Override `SsoManager::findOrCreateUser()` (subclass + rebind) to supply the missing fields
